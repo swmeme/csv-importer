@@ -31,10 +31,15 @@ class ImporterTests(unittest.TestCase):
         result = import_file(csv_path, database_path, rejected_path)
 
         self.assertEqual(result, (2, 2, 0))
-        with sqlite3.connect(database_path) as connection:
+
+        connection = sqlite3.connect(database_path)
+        try:
             rows = connection.execute(
                 "SELECT id, valor FROM vendas ORDER BY id"
             ).fetchall()
+        finally:
+            connection.close()
+
         self.assertEqual(rows, [(1, 1500.5), (2, 1200.0)])
 
     def test_rejects_bad_rows_and_duplicate_ids(self):
