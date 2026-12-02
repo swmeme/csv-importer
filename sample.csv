@@ -1,0 +1,8 @@
+id,cliente,valor,data
+1,Ana,1500.50,2024-01-10
+2,Bruno,"1.200,00",2024-02-05
+3,Carla,abc,2024-03-01
+4,Diego,900,data-invalida
+5,Elisa,300.00,2024-04-12
+5,Elisa,300.00,2024-04-12
+6,Felipe,,2024-05-01
