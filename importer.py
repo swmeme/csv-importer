@@ -9,6 +9,7 @@ COLUMNS = ["id", "cliente", "valor", "data"]
 
 
 def parse_value(value):
+    """Converte 1500.50 ou 1.200,00 em número; devolve None se for inválido."""
     if pd.isna(value):
         return None
 
@@ -16,6 +17,7 @@ def parse_value(value):
     if not text:
         return None
 
+    # No formato brasileiro, o ponto separa milhares e a vírgula separa centavos.
     if "," in text:
         text = text.replace(".", "").replace(",", ".")
 
@@ -26,6 +28,7 @@ def parse_value(value):
 
 
 def parse_date(value):
+    """Aceita datas ISO (2024-01-10) e brasileiras (10/01/2024)."""
     if pd.isna(value) or not str(value).strip():
         return pd.NaT
 
@@ -35,6 +38,7 @@ def parse_date(value):
 
 
 def read_csv(path):
+    """Tenta UTF-8 primeiro e Latin-1 depois, detectando o separador."""
     for encoding in ("utf-8-sig", "latin-1"):
         try:
             return pd.read_csv(
@@ -45,20 +49,29 @@ def read_csv(path):
     raise ValueError("Não foi possível ler o arquivo em UTF-8 ou Latin-1.")
 
 
-def validate(data):
-    data = data.copy()
-    data.columns = [str(column).strip().lower() for column in data.columns]
+def validate(sales_rows):
+    """Confere colunas, tipos e campos obrigatórios e marca o motivo da rejeição."""
+    sales_rows = sales_rows.copy()
+    sales_rows.columns = [
+        str(column).strip().lower() for column in sales_rows.columns
+    ]
 
-    missing_columns = [column for column in COLUMNS if column not in data.columns]
+    missing_columns = [
+        column for column in COLUMNS if column not in sales_rows.columns
+    ]
     if missing_columns:
         raise ValueError(f"Colunas ausentes: {', '.join(missing_columns)}")
 
     for column in ("cliente", "valor", "data"):
-        data[column] = data[column].fillna("").astype(str).str.strip()
+        sales_rows[column] = (
+            sales_rows[column].fillna("").astype(str).str.strip()
+        )
 
-    data["id_number"] = pd.to_numeric(data["id"], errors="coerce")
-    data["value_number"] = data["valor"].map(parse_value)
-    data["date_value"] = data["data"].map(parse_date)
+    sales_rows["id_number"] = pd.to_numeric(
+        sales_rows["id"], errors="coerce"
+    )
+    sales_rows["value_number"] = sales_rows["valor"].map(parse_value)
+    sales_rows["date_value"] = sales_rows["data"].map(parse_date)
 
     def rejection_reason(row):
         reasons = []
@@ -72,26 +85,32 @@ def validate(data):
             reasons.append("data inválida")
         return "; ".join(reasons)
 
-    data["motivo"] = data.apply(rejection_reason, axis=1)
-    return data
+    sales_rows["motivo"] = sales_rows.apply(rejection_reason, axis=1)
+    return sales_rows
 
 
 def import_file(csv_path, database_path, rejected_path):
-    data = validate(read_csv(csv_path))
-    valid_rows = data[data["motivo"] == ""].copy()
+    """Valida o CSV, grava os válidos e cria um relatório com os rejeitados."""
+    sales_rows = validate(read_csv(csv_path))
+    valid_sales = sales_rows[sales_rows["motivo"] == ""].copy()
 
-    duplicates = valid_rows[valid_rows.duplicated("id_number", keep="first")][
-        COLUMNS
+    # O primeiro ID é mantido; ocorrências seguintes são registradas como duplicadas.
+    duplicate_sales = valid_sales[
+        valid_sales.duplicated("id_number", keep="first")
+    ][COLUMNS].copy()
+    duplicate_sales["motivo"] = "id duplicado"
+
+    valid_sales = valid_sales.drop_duplicates("id_number", keep="first")
+    invalid_sales = sales_rows[sales_rows["motivo"] != ""][
+        COLUMNS + ["motivo"]
     ].copy()
-    duplicates["motivo"] = "id duplicado"
+    rejected_sales = pd.concat(
+        [invalid_sales, duplicate_sales], ignore_index=True
+    )
 
-    valid_rows = valid_rows.drop_duplicates("id_number", keep="first")
-    invalid_rows = data[data["motivo"] != ""][COLUMNS + ["motivo"]].copy()
-    rejected_rows = pd.concat([invalid_rows, duplicates], ignore_index=True)
-
-    connection = sqlite3.connect(database_path)
+    database_connection = sqlite3.connect(database_path)
     try:
-        connection.execute(
+        database_connection.execute(
             """
             CREATE TABLE IF NOT EXISTS vendas (
                 id INTEGER PRIMARY KEY,
@@ -101,32 +120,34 @@ def import_file(csv_path, database_path, rejected_path):
             )
             """
         )
-        values = [
+        database_rows = [
             (
                 int(row.id_number),
                 row.cliente,
                 float(row.value_number),
                 row.date_value.date().isoformat(),
             )
-            for row in valid_rows.itertuples()
+            for row in valid_sales.itertuples()
         ]
-        connection.executemany(
+        # A transação garante que uma falha não deixe parte do lote gravada.
+        database_connection.executemany(
             "INSERT OR REPLACE INTO vendas (id, cliente, valor, data) "
             "VALUES (?, ?, ?, ?)",
-            values,
+            database_rows,
         )
-        connection.commit()
+        database_connection.commit()
     except Exception:
-        connection.rollback()
+        database_connection.rollback()
         raise
     finally:
-        connection.close()
+        database_connection.close()
 
-    rejected_rows.to_csv(rejected_path, index=False, encoding="utf-8-sig")
-    return len(data), len(valid_rows), len(rejected_rows)
+    rejected_sales.to_csv(rejected_path, index=False, encoding="utf-8-sig")
+    return len(sales_rows), len(valid_sales), len(rejected_sales)
 
 
 def main():
+    """Lê os argumentos da linha de comando e mostra um resumo da importação."""
     parser = argparse.ArgumentParser(
         description="Valida um CSV e importa as linhas válidas para SQLite."
     )
