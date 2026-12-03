@@ -21,20 +21,9 @@ que foi recusado para permitir correção.
 - rejeita IDs repetidos, mantendo a primeira linha;
 - grava os válidos em `vendas.db` e os rejeitados em `rejeitados.csv`.
 
-## Como obter o projeto
-
-```bash
-git clone https://github.com/swmeme/csv-importer.git
-cd csv-importer
-```
-
-Para atualizar uma cópia existente:
-
-```bash
-git pull
-```
-
 ## Como executar no Windows
+
+Depois de clonar o repositório, abra a pasta no PowerShell.
 
 ```powershell
 py -3.12 -m venv .venv
